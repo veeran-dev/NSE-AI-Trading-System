@@ -1,0 +1,235 @@
+from dataclasses import replace
+from decimal import Decimal
+from typing import Dict, List, Optional, Set
+
+from trader.brokers.base import (
+    BrokerOrder,
+    BrokerPosition,
+    Candle,
+    Fill,
+    Order,
+    TradingCosts,
+    decimal_value,
+)
+
+
+ZERO = Decimal("0")
+
+
+class SimulatedBroker:
+    """Deterministic, pessimistic broker for backtests and paper trading."""
+
+    def __init__(self, costs):
+        if not isinstance(costs, TradingCosts):
+            raise TypeError("costs must be a TradingCosts instance")
+        self.costs = costs
+        self._sequence = 0
+        self._next_order_number = 1
+        self._orders = {}
+        self._submitted_sequence = {}
+        self._positions = {}
+        self._fills = []
+        self._last_timestamp = {}
+
+    def place(self, order):
+        if not isinstance(order, Order):
+            raise TypeError("order must be an Order instance")
+        if order.client_order_id in self._orders:
+            raise ValueError("client_order_id must be unique")
+        if order.purpose == "entry":
+            if order.symbol in self._positions:
+                raise ValueError("an open position already exists for this symbol")
+            if any(
+                item.status == "open"
+                and item.purpose == "entry"
+                and item.symbol == order.symbol
+                for item in self._orders.values()
+            ):
+                raise ValueError("an open entry order already exists for this symbol")
+        else:
+            position = self._position_by_id(order.position_id)
+            if position.symbol != order.symbol:
+                raise ValueError("exit order symbol does not match its position")
+            expected_side = "sell" if position.side == "long" else "buy"
+            if order.side != expected_side:
+                raise ValueError("exit order side must reduce its position")
+            if order.quantity > position.quantity:
+                raise ValueError("exit quantity exceeds the open position")
+
+        broker_order_id = "SIM{:08d}".format(self._next_order_number)
+        self._next_order_number += 1
+        self._orders[order.client_order_id] = BrokerOrder(
+            order=order,
+            broker_order_id=broker_order_id,
+            status="open",
+        )
+        self._submitted_sequence[order.client_order_id] = self._sequence
+        return broker_order_id
+
+    def modify(self, broker_order_id, limit_price, trigger_price):
+        item = self._by_broker_id(broker_order_id)
+        if item.status != "open":
+            raise ValueError("only open orders can be modified")
+        limit_price = decimal_value(limit_price, "limit_price")
+        if trigger_price is not None:
+            trigger_price = decimal_value(trigger_price, "trigger_price")
+        updated = replace(
+            item.order,
+            limit_price=limit_price,
+            trigger_price=trigger_price,
+        )
+        self._orders[updated.client_order_id] = replace(item, order=updated)
+
+    def cancel(self, broker_order_id):
+        item = self._by_broker_id(broker_order_id)
+        if item.status != "open":
+            raise ValueError("only open orders can be cancelled")
+        self._orders[item.client_order_id] = replace(item, status="cancelled")
+
+    def orders(self):
+        return list(self._orders.values())
+
+    def positions(self):
+        return list(self._positions.values())
+
+    @property
+    def fills(self):
+        return list(self._fills)
+
+    def process_candle(self, candle):
+        if not isinstance(candle, Candle):
+            raise TypeError("candle must be a Candle instance")
+        last = self._last_timestamp.get(candle.symbol)
+        if last is not None and candle.timestamp <= last:
+            raise ValueError("candle timestamps must increase for each symbol")
+        self._last_timestamp[candle.symbol] = candle.timestamp
+        self._sequence += 1
+
+        eligible = [
+            item
+            for item in self._orders.values()
+            if item.status == "open"
+            and item.symbol == candle.symbol
+            and self._submitted_sequence[item.client_order_id] < self._sequence
+        ]
+        triggered_stops = {
+            item.position_id
+            for item in eligible
+            if item.purpose == "stop" and self._stop_triggered(item, candle)
+        }
+        priority = {"stop": 0, "exit": 1, "target": 2, "entry": 3}
+        eligible.sort(key=lambda item: (priority[item.purpose], self._submitted_sequence[item.client_order_id]))
+
+        new_fills = []
+        for item in eligible:
+            if item.status != "open":
+                continue
+            if item.purpose == "target" and item.position_id in triggered_stops:
+                continue
+            base_price = self._fill_price(item, candle)
+            if base_price is None:
+                continue
+
+            fill_price = self.costs.adjust_price(base_price, item.side)
+            charges = self.costs.charges(item.quantity, fill_price, item.side)
+            fill = Fill(
+                order_id=item.broker_order_id,
+                client_order_id=item.client_order_id,
+                symbol=item.symbol,
+                purpose=item.purpose,
+                side=item.side,
+                quantity=item.quantity,
+                price=fill_price,
+                charges=charges,
+                sequence=self._sequence,
+            )
+            self._orders[item.client_order_id] = replace(item, status="filled")
+            if item.purpose == "entry":
+                self._open_position(item, fill)
+            else:
+                self._close_position(item, fill)
+            self._fills.append(fill)
+            new_fills.append(fill)
+        return new_fills
+
+    def _by_broker_id(self, broker_order_id):
+        for item in self._orders.values():
+            if item.broker_order_id == broker_order_id:
+                return item
+        raise KeyError("unknown broker order id: {}".format(broker_order_id))
+
+    def _position_by_id(self, position_id):
+        for position in self._positions.values():
+            if position.position_id == position_id:
+                return position
+        raise ValueError("unknown open position: {}".format(position_id))
+
+    @staticmethod
+    def _stop_triggered(item, candle):
+        trigger = item.trigger_price
+        if item.side == "sell":
+            return candle.open <= trigger or candle.low <= trigger
+        return candle.open >= trigger or candle.high >= trigger
+
+    @staticmethod
+    def _fill_price(item, candle):
+        if item.purpose == "stop":
+            trigger = item.trigger_price
+            if item.side == "sell":
+                if candle.open <= trigger:
+                    return candle.open
+                if candle.low <= trigger and candle.low < item.limit_price:
+                    return candle.open if candle.open < item.limit_price else item.limit_price
+            else:
+                if candle.open >= trigger:
+                    return candle.open
+                if candle.high >= trigger and candle.high > item.limit_price:
+                    return candle.open if candle.open > item.limit_price else item.limit_price
+            return None
+
+        if item.side == "buy" and candle.low < item.limit_price:
+            return candle.open if candle.open < item.limit_price else item.limit_price
+        if item.side == "sell" and candle.high > item.limit_price:
+            return candle.open if candle.open > item.limit_price else item.limit_price
+        return None
+
+    def _open_position(self, item, fill):
+        if item.symbol in self._positions:
+            raise RuntimeError("simulated broker cannot open a duplicate symbol position")
+        side = "long" if item.side == "buy" else "short"
+        position = BrokerPosition(
+            position_id="SIMPOS{}".format(item.broker_order_id),
+            symbol=item.symbol,
+            side=side,
+            quantity=fill.quantity,
+            average_entry=fill.price,
+        )
+        self._positions[item.symbol] = position
+
+    def _close_position(self, item, fill):
+        position = self._position_by_id(item.position_id)
+        if fill.quantity > position.quantity:
+            raise RuntimeError("simulated exit exceeds open position quantity")
+        remaining = position.quantity - fill.quantity
+        if remaining:
+            self._positions[position.symbol] = replace(position, quantity=remaining)
+        else:
+            del self._positions[position.symbol]
+        self._synchronize_exit_orders(position.position_id, remaining, item.client_order_id)
+
+    def _synchronize_exit_orders(self, position_id, remaining, filled_client_order_id):
+        for client_id, item in list(self._orders.items()):
+            if (
+                client_id == filled_client_order_id
+                or item.status != "open"
+                or item.position_id != position_id
+                or item.purpose not in {"stop", "target", "exit"}
+            ):
+                continue
+            if remaining == 0:
+                self._orders[client_id] = replace(item, status="cancelled")
+            elif item.quantity > remaining:
+                self._orders[client_id] = replace(
+                    item,
+                    order=replace(item.order, quantity=remaining),
+                )

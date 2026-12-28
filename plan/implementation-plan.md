@@ -12,7 +12,8 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Session 1 foundation is implemented: configuration, Asia/Kolkata clock, Parquet `StockView`, Docker setup, and the initial Alembic schema.
 - Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
 - The Decimal-based risk module is implemented with settings loading and focused pass/block tests.
-- Backtest engine, live feed, paper broker, AI agents, dashboard, and real broker integration are not implemented yet.
+- The in-memory simulated broker and sequential backtest loop are implemented with conservative fills; database persistence and journaling are still pending.
+- Live feed, paper operations, AI agents, dashboard, and real broker integration are not implemented yet.
 - No code may place real orders until Phase 5 is explicitly approved.
 
 ## Rules that apply to every phase
@@ -136,7 +137,7 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - A hand-calculated trade matches the expected rupees including all configured costs.
 - Repeated engine runs do not duplicate fills or positions.
 
-**Exit:** A hand-calculated round trip matches to the rupee.
+**Simulation-core exit:** A hand-calculated round trip matches to the rupee, with stop-first and gap behavior verified. Session 4 remains open until run/order/fill/position/journal/P&L persistence is connected.
 
 ### Session 5 — Selection and backtests
 
