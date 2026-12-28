@@ -7,9 +7,11 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 ## Current state
 
 - Phase 1 is in progress.
-- `kite_data.py` exists and has been tested with simulated data.
-- It has not been run against a live Kite account.
-- No application database, backtest engine, live feed, paper broker, AI agent, dashboard, or real broker integration is confirmed as implemented.
+- `kite_data.py` is available and has offline regression tests for date cutoffs, resume/update behavior, corporate-action re-downloads, and data-quality checks.
+- Live Kite login and downloading are still pending; no session file or both required API environment variables are available in this workspace.
+- Session 1 foundation is implemented: configuration, Asia/Kolkata clock, Parquet `StockView`, Docker setup, and the initial Alembic schema.
+- Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
+- Risk module, backtest engine, live feed, paper broker, AI agents, dashboard, and real broker integration are not implemented yet.
 - No code may place real orders until Phase 5 is explicitly approved.
 
 ## Rules that apply to every phase
@@ -95,7 +97,7 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Verify volatile, rising, falling, and sideways classification edge cases.
 - Verify that the first matching regime rule wins.
 
-**Exit:** Values match the charting source on five stocks and all regime combinations are covered.
+**Exit:** Unit formulas and all regime rules are covered by tests. Values must still be compared with a charting source on five stocks after Phase 1 data is available.
 
 ### Session 3 — Risk
 
