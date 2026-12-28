@@ -11,7 +11,8 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Live Kite login and downloading are still pending; no session file or both required API environment variables are available in this workspace.
 - Session 1 foundation is implemented: configuration, Asia/Kolkata clock, Parquet `StockView`, Docker setup, and the initial Alembic schema.
 - Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
-- Risk module, backtest engine, live feed, paper broker, AI agents, dashboard, and real broker integration are not implemented yet.
+- The Decimal-based risk module is implemented with settings loading and focused pass/block tests.
+- Backtest engine, live feed, paper broker, AI agents, dashboard, and real broker integration are not implemented yet.
 - No code may place real orders until Phase 5 is explicitly approved.
 
 ## Rules that apply to every phase

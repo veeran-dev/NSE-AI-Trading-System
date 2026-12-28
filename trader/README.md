@@ -7,6 +7,7 @@ This module contains the Session 1 foundation:
 - `data/stock_view.py` reads closed Parquet candles only up to the supplied cut-off time.
 - `indicators.py` calculates EMA, Wilder ATR/ADX, prior-day relative volume, and rolling percentile flags.
 - `regime.py` classifies daily market/stock regimes and maps supported pairs to a strategy choice.
+- `risk.py` sizes long/short entries with `Decimal` and checks settings-backed account limits without network or AI calls.
 - `migrations/` contains the Alembic schema migration.
 
 Session 1 does not place broker orders or load a Kite session.
