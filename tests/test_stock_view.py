@@ -22,12 +22,31 @@ def write_candles(path: Path):
     frame.to_parquet(path / "RELIANCE.parquet", index=False)
 
 
-def test_stock_view_hides_future_candles(tmp_path):
+def test_stock_view_hides_unclosed_intraday_candles(tmp_path):
     write_candles(tmp_path / "5minute")
     view = StockView(tmp_path)
     now = datetime(2027, 1, 4, 9, 18, tzinfo=IST)
     candles = view.candles("RELIANCE", "5minute", now)
-    assert len(candles) == 1
+    assert candles.empty
+
+
+def test_stock_view_includes_only_candles_closed_by_now(tmp_path):
+    write_candles(tmp_path / "5minute")
+    view = StockView(tmp_path)
+
+    first_closed = view.candles(
+        "RELIANCE",
+        "5minute",
+        datetime(2027, 1, 4, 9, 20, tzinfo=IST),
+    )
+    both_closed = view.candles(
+        "RELIANCE",
+        "5minute",
+        datetime(2027, 1, 4, 9, 25, tzinfo=IST),
+    )
+
+    assert len(first_closed) == 1
+    assert len(both_closed) == 2
 
 
 def test_stock_view_hides_entire_future_day(tmp_path):
@@ -35,6 +54,38 @@ def test_stock_view_hides_entire_future_day(tmp_path):
     view = StockView(tmp_path)
     now = datetime(2027, 1, 3, 15, 30, tzinfo=IST)
     assert view.candles("RELIANCE", "5minute", now).empty
+
+
+def test_stock_view_exposes_daily_candle_only_after_market_close(tmp_path):
+    folder = tmp_path / "day"
+    folder.mkdir()
+    pd.DataFrame(
+        [
+            {
+                "date": pd.Timestamp("2027-01-04 00:00:00", tz=IST),
+                "open": 100,
+                "high": 105,
+                "low": 99,
+                "close": 104,
+                "volume": 10000,
+            }
+        ]
+    ).to_parquet(folder / "RELIANCE.parquet", index=False)
+    view = StockView(tmp_path)
+
+    before_close = view.candles(
+        "RELIANCE",
+        "day",
+        datetime(2027, 1, 4, 15, 29, tzinfo=IST),
+    )
+    at_close = view.candles(
+        "RELIANCE",
+        "day",
+        datetime(2027, 1, 4, 15, 30, tzinfo=IST),
+    )
+
+    assert before_close.empty
+    assert len(at_close) == 1
 
 
 def test_stock_view_rejects_unsafe_symbol(tmp_path):

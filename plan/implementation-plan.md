@@ -10,6 +10,7 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - `kite_data.py` is available and has offline regression tests for date cutoffs, resume/update behavior, corporate-action re-downloads, and data-quality checks.
 - Live Kite login and downloading are still pending; no session file or both required API environment variables are available in this workspace.
 - Session 1 foundation is implemented: configuration, Asia/Kolkata clock, Parquet `StockView`, Docker setup, and the initial Alembic schema.
+- `StockView` now filters by candle close time, so strategies cannot see unfinished intraday or daily candles.
 - Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
 - The Decimal-based risk module is implemented with settings loading and focused pass/block tests.
 - The in-memory simulated broker and sequential backtest loop are implemented with conservative fills; database persistence and journaling are still pending.

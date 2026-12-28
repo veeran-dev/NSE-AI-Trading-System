@@ -1,6 +1,6 @@
 .env
 kite_session.json
-data/
+/data/
 data_report.csv
 __pycache__/
 .pytest_cache/
