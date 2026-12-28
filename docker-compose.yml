@@ -1,0 +1,32 @@
+x-app: &app
+  build: .
+  env_file: .env
+  volumes: ["./data:/app/data"]
+  depends_on:
+    db: {condition: service_healthy}
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: trader
+      POSTGRES_DB: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Kolkata
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "trader", "-d", "trading"]
+      interval: 5s
+      retries: 10
+  trader:     {<<: *app, command: python -m trader.engine}
+  research:   {<<: *app, command: python -m trader.research}
+  news:       {<<: *app, command: python -m trader.news_worker}
+  supervisor: {<<: *app, command: python -m trader.supervisor}
+  api:
+    <<: *app
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:8000:8000"]
+
+volumes:
+  pgdata:

@@ -1,0 +1,10 @@
+.env
+kite_session.json
+data/
+data_report.csv
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+pgdata/
+

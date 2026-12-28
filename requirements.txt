@@ -1,0 +1,15 @@
+kiteconnect
+pandas
+pyarrow
+duckdb
+sqlalchemy
+alembic
+psycopg[binary]
+pydantic
+pydantic-settings
+apscheduler
+fastapi
+uvicorn[standard]
+httpx
+pytest
+
