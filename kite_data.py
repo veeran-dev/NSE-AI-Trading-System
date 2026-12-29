@@ -223,8 +223,8 @@ def problems(df, bench, interval, symbol=None):
             if interval == "5minute" and symbol not in INDICES:
                 expected = pd.Series(
                     {
-                        day: expected_5minute_stock_candles(day)
-                        for day in expected.index
+                        day: min(benchmark_count, expected_5minute_stock_candles(day))
+                        for day, benchmark_count in expected.items()
                     }
                 )
             short = have[(have > 0) & (have < 0.9 * expected)]

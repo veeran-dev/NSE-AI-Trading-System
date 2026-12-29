@@ -1,9 +1,11 @@
 from datetime import datetime
+from copy import deepcopy
 from pathlib import Path
 import re
 from typing import Union
 
 import pandas as pd
+import numpy as np
 
 from trader.clock import IST
 
@@ -24,6 +26,7 @@ INTERVAL_MINUTES = {
 class StockView:
     def __init__(self, data_root: Union[str, Path]):
         self.data_root = Path(data_root)
+        self._cache = {}
 
     def candles(
         self,
@@ -40,24 +43,36 @@ class StockView:
         if not path.exists():
             return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
 
-        frame = pd.read_parquet(path)
-        required = {"date", "open", "high", "low", "close", "volume"}
-        missing = required.difference(frame.columns)
-        if missing:
-            raise ValueError(f"candles missing required columns: {sorted(missing)}")
+        key = (symbol, interval)
+        if key not in self._cache:
+            frame = pd.read_parquet(path)
+            required = {"date", "open", "high", "low", "close", "volume"}
+            missing = required.difference(frame.columns)
+            if missing:
+                raise ValueError(f"candles missing required columns: {sorted(missing)}")
 
-        dates = pd.to_datetime(frame["date"], utc=True)
+            dates = pd.to_datetime(frame["date"], utc=True)
+            if interval == "day":
+                local_dates = dates.dt.tz_convert(IST).dt.normalize()
+                closed_at = local_dates + pd.Timedelta(hours=15, minutes=40)
+            else:
+                closed_at = dates + pd.Timedelta(minutes=INTERVAL_MINUTES[interval])
+            valid = closed_at.notna()
+            if interval != "day" and symbol in INDEX_SYMBOLS:
+                local_starts = dates.dt.tz_convert(IST)
+                valid &= local_starts.dt.time < pd.Timestamp("15:15").time()
+            positions = np.flatnonzero(valid.to_numpy())
+            times = pd.DatetimeIndex(closed_at.iloc[positions])
+            order = np.argsort(times.asi8, kind="stable")
+            self._cache[key] = (frame, times.take(order), positions[order])
+
+        frame, times, positions = self._cache[key]
         cutoff = pd.Timestamp(now)
         if cutoff.tz is None:
             cutoff = cutoff.tz_localize(IST)
         cutoff = cutoff.tz_convert("UTC")
-        if interval == "day":
-            local_dates = dates.dt.tz_convert(IST).dt.normalize()
-            closed_at = local_dates + pd.Timedelta(hours=15, minutes=40)
-        else:
-            closed_at = dates + pd.Timedelta(minutes=INTERVAL_MINUTES[interval])
-        visible = closed_at <= cutoff
-        if interval != "day" and symbol in INDEX_SYMBOLS:
-            local_starts = dates.dt.tz_convert(IST)
-            visible &= local_starts.dt.time < pd.Timestamp("15:15").time()
-        return frame.loc[visible].copy()
+        count = times.searchsorted(cutoff, side="right")
+        result = frame.iloc[np.sort(positions[:count])].copy()
+        for column in result.select_dtypes(include=["object"]).columns:
+            result[column] = result[column].map(deepcopy)
+        return result

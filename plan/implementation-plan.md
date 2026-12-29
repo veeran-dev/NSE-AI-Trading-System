@@ -15,6 +15,11 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
 - The Decimal-based risk module is implemented with settings loading and focused pass/block tests.
 - The in-memory simulated broker and sequential backtest loop are implemented with conservative fills; database persistence and journaling are still pending.
+- Entry-candle stops are checked immediately, with no entry-candle target fill. Intraday positions and unfilled entries are closed or cancelled on the symbol's last available candle of the day when necessary.
+- `StockView` caches each existing Parquet file and uses a close-time binary search; returned data is copied. A local 50-call warm INFY 5-minute comparison measured 10.515 ms/call before and 4.082 ms/call after, with equal results.
+- Stock 5-minute data checks cap expected counts at the benchmark count on short sessions.
+- Risk checks can account for explicitly supplied pending-entry exposure; the engine still needs to supply that exposure automatically.
+- Separate intraday/delivery cost schedules and real PostgreSQL persistence remain to be implemented and verified. Do not start Session 5 until these Session 4 requirements are complete.
 - Live feed, paper operations, AI agents, dashboard, and real broker integration are not implemented yet.
 - No code may place real orders until Phase 5 is explicitly approved.
 
@@ -129,6 +134,8 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 2. Implement the pessimistic simulated fill model.
 3. Implement the shared backtest/paper/live engine loop.
 4. Implement run, position, order, fill, journal, and P&L persistence.
+5. Configure the supplied dated intraday and delivery cost schedules, charge according to the actual holding period, and rerun every backtest at 0.05% and 0.10% slippage per side.
+6. Connect pending entry orders to account risk, open-position, and sector limits.
 
 **Test first:**
 
@@ -138,8 +145,31 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Limit fills require a trade-through.
 - A hand-calculated trade matches the expected rupees including all configured costs.
 - Repeated engine runs do not duplicate fills or positions.
+- Verify the supplied hand-calculated intraday and delivery charges, capped brokerage, once-per-stock/day DP charges, partial fills, and slippage.
+- Verify all Session 4 records and idempotency against a real PostgreSQL database.
 
 **Simulation-core exit:** A hand-calculated round trip matches to the rupee, with stop-first and gap behavior verified. Session 4 remains open until run/order/fill/position/journal/P&L persistence is connected.
+
+**Pending cost configuration (user supplied, checked 2026-12-29):**
+
+| Charge | Intraday | Delivery |
+|---|---|---|
+| Brokerage per executed order | 0.03% of turnover, capped at Rs 20 | Rs 0 |
+| STT buy / sell | 0% / 0.025% | 0.1% / 0.1% |
+| NSE transaction fee | 0.00307% each side | 0.00307% each side |
+| SEBI fee | 0.0001% each side | 0.0001% each side |
+| Stamp duty | 0.003% buy only | 0.015% buy only |
+| DP charge | Rs 0 | Rs 15.34 per stock per sell day, GST included |
+| GST | 18% of brokerage, transaction fee and SEBI fee | Same |
+| Slippage | 0.05% each side | 0.05% each side |
+
+Use the signal horizon for pre-trade estimates and the actual holding period
+for final charges. Count brokerage once per order even with partial fills, and
+DP once per stock per sell day. Keep slippage separate from charges, include it
+in profit-to-cost checks, and round only each order's total to Rs 0.01. For 250
+shares bought at Rs 250 and sold at Rs 258 without slippage, the expected
+buy/sell charges are Rs 26.34 / Rs 41.37 intraday and Rs 74.21 / Rs 82.25
+delivery. Store the schedules and checked date in configuration, not code.
 
 ### Session 5 — Selection and backtests
 

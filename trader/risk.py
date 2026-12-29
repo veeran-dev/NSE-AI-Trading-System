@@ -179,6 +179,28 @@ class TradeRequest:
 
 
 @dataclass(frozen=True)
+class PendingEntry:
+    symbol: str
+    sector: str
+    entry: Decimal
+    stop: Decimal
+    quantity: int
+
+    def __post_init__(self):
+        symbol = self.symbol.strip().upper()
+        sector = self.sector.strip()
+        if not symbol or not sector:
+            raise ValueError("pending entry symbol and sector are required")
+        object.__setattr__(self, "symbol", symbol)
+        object.__setattr__(self, "sector", sector)
+        object.__setattr__(self, "entry", _positive(self.entry, "entry"))
+        object.__setattr__(self, "stop", _positive(self.stop, "stop"))
+        _positive_count(self.quantity, "quantity")
+        if self.entry == self.stop:
+            raise ValueError("entry and stop must differ")
+
+
+@dataclass(frozen=True)
 class AccountState:
     capital: Decimal
     daily_loss: Decimal = ZERO
@@ -186,6 +208,7 @@ class AccountState:
     open_positions: int = 0
     sector_positions: Mapping[str, int] = field(default_factory=dict)
     open_symbols: frozenset = frozenset()
+    pending_entries: Tuple[PendingEntry, ...] = ()
 
     def __post_init__(self):
         object.__setattr__(self, "capital", _positive(self.capital, "capital"))
@@ -208,6 +231,12 @@ class AccountState:
         except (AttributeError, TypeError) as exc:
             raise ValueError("open_symbols must contain strings") from exc
         object.__setattr__(self, "open_symbols", symbols)
+        pending = tuple(self.pending_entries)
+        if any(not isinstance(item, PendingEntry) for item in pending):
+            raise TypeError("pending_entries must contain PendingEntry instances")
+        if len({item.symbol for item in pending}) != len(pending):
+            raise ValueError("pending entries must have unique symbols")
+        object.__setattr__(self, "pending_entries", pending)
 
 
 @dataclass(frozen=True)
@@ -235,11 +264,19 @@ def check_risk(request, account, limits, estimate_cost):
         raise TypeError("estimate_cost must be callable")
 
     failed = []
-    if account.open_positions >= limits.max_open_positions:
+    new_pending = tuple(
+        item for item in account.pending_entries if item.symbol not in account.open_symbols
+    )
+    if account.open_positions + len(new_pending) >= limits.max_open_positions:
         failed.append("max_open_positions")
-    if account.sector_positions.get(request.sector, 0) >= limits.max_positions_per_sector:
+    sector_count = account.sector_positions.get(request.sector, 0) + sum(
+        item.sector == request.sector for item in new_pending
+    )
+    if sector_count >= limits.max_positions_per_sector:
         failed.append("max_positions_per_sector")
-    if request.symbol in account.open_symbols:
+    if request.symbol in account.open_symbols or any(
+        item.symbol == request.symbol for item in account.pending_entries
+    ):
         failed.append("duplicate_open_position")
 
     stop_distance = abs(request.entry - request.stop)
@@ -247,7 +284,11 @@ def check_risk(request, account, limits, estimate_cost):
     if reward_distance / stop_distance < limits.min_target_stop_ratio:
         failed.append("target_stop_ratio")
 
-    used_today = account.daily_loss + account.open_risk
+    pending_risk = sum(
+        (abs(item.entry - item.stop) * item.quantity for item in account.pending_entries),
+        ZERO,
+    )
+    used_today = account.daily_loss + account.open_risk + pending_risk
     quantity = position_size(
         entry=request.entry,
         stop=request.stop,

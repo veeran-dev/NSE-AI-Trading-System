@@ -179,3 +179,29 @@ def test_check_risk_reports_sizing_failure_when_position_limit_is_below_one_shar
     assert not result.approved
     assert result.quantity == 0
     assert "zero_quantity" in result.failed_rules
+
+
+def test_pending_entries_count_towards_all_account_limits():
+    from trader.risk import PendingEntry
+
+    pending = PendingEntry("INFY", "Energy", D("100"), D("96"), 250)
+    state = account(
+        open_positions=2,
+        open_risk=D("2100"),
+        pending_entries=(pending,),
+    )
+    result = check_risk(request(), state, limits(), estimate_cost)
+    assert {"max_open_positions", "max_positions_per_sector", "daily_loss_limit"} <= set(result.failed_rules)
+
+
+def test_partially_filled_entry_is_not_counted_as_two_positions():
+    from trader.risk import PendingEntry
+
+    state = account(
+        open_positions=1,
+        open_symbols=frozenset({"INFY"}),
+        sector_positions={"IT": 1},
+        pending_entries=(PendingEntry("INFY", "IT", D("100"), D("96"), 10),),
+    )
+    result = check_risk(request(), state, limits(max_open_positions=2), estimate_cost)
+    assert result.approved

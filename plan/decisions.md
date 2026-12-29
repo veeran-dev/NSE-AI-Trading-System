@@ -23,11 +23,12 @@ is intentionally left unchanged.
 
 ## Application notes
 
-- For the 5-minute history checker, use the benchmark trading dates but expect
-  75 stock candles before 2026-08-03 and 72 from that date onward.
+- For the 5-minute history checker, expect the smaller of the benchmark count
+  and 75 stock candles before 2026-08-03 or 72 from that date onward.
 - StockView applies close-time cutoffs. For index symbols, it additionally
   ignores intraday candles whose start time is 15:15 or later.
 - Backtest and paper engine time is derived from each candle timestamp; the
   intraday square-off is performed at the 15:00 candle open, before processing
-  that candle's later high/low movement.
+  that candle's later high/low movement. If no such candle exists, close at the
+  symbol's final candle close and cancel any unfilled intraday entry.
 - The downloaded Parquet files remain unchanged by read-time filtering.

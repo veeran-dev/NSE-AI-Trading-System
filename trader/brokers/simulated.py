@@ -130,28 +130,47 @@ class SimulatedBroker:
             if base_price is None:
                 continue
 
-            fill_price = self.costs.adjust_price(base_price, item.side)
-            charges = self.costs.charges(item.quantity, fill_price, item.side)
-            fill = Fill(
-                order_id=item.broker_order_id,
-                client_order_id=item.client_order_id,
-                symbol=item.symbol,
-                purpose=item.purpose,
-                side=item.side,
-                quantity=item.quantity,
-                price=fill_price,
-                charges=charges,
-                timestamp=candle.timestamp,
-                sequence=self._sequence,
-            )
-            self._orders[item.client_order_id] = replace(item, status="filled")
-            if item.purpose == "entry":
-                self._open_position(item, fill)
-            else:
-                self._close_position(item, fill)
-            self._fills.append(fill)
-            new_fills.append(fill)
+            new_fills.append(self._execute_fill(item, base_price, candle.timestamp))
         return new_fills
+
+    def process_entry_stop(self, position_id, candle):
+        """Check the newly opened position's stop, but not its target, on entry."""
+        position = self._position_by_id(position_id)
+        if candle.symbol != position.symbol or self._last_timestamp.get(candle.symbol) != candle.timestamp:
+            raise ValueError("entry stop must use the current candle for the position")
+        stop = next(
+            item for item in self._orders.values()
+            if item.position_id == position_id and item.purpose == "stop" and item.status == "open"
+        )
+        if not self._stop_triggered(stop, candle):
+            return None
+        if stop.side == "sell":
+            price = min(candle.open, stop.trigger_price)
+        else:
+            price = max(candle.open, stop.trigger_price)
+        return self._execute_fill(stop, price, candle.timestamp)
+
+    def _execute_fill(self, item, base_price, timestamp):
+        fill_price = self.costs.adjust_price(base_price, item.side)
+        fill = Fill(
+            order_id=item.broker_order_id,
+            client_order_id=item.client_order_id,
+            symbol=item.symbol,
+            purpose=item.purpose,
+            side=item.side,
+            quantity=item.quantity,
+            price=fill_price,
+            charges=self.costs.charges(item.quantity, fill_price, item.side),
+            timestamp=timestamp,
+            sequence=self._sequence,
+        )
+        self._orders[item.client_order_id] = replace(item, status="filled")
+        if item.purpose == "entry":
+            self._open_position(item, fill)
+        else:
+            self._close_position(item, fill)
+        self._fills.append(fill)
+        return fill
 
     def square_off(self, position_id, price, timestamp):
         """Close a position at a known market price and cancel its other exits."""

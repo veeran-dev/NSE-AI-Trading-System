@@ -92,3 +92,17 @@ def test_problems_reports_ohlc_duplicates_missing_days_and_large_gaps():
     assert found["duplicates"] == 1
     assert found["missing_days"] == 1
     assert found["gap_over_20pct"] == 1
+
+
+def test_muhurat_session_uses_benchmark_count_for_stock():
+    day = date(2026, 11, 8)
+    rows = []
+    for offset in range(12):
+        row = candle(day)
+        row["date"] += pd.Timedelta(minutes=5 * offset)
+        rows.append(row)
+    data = pd.DataFrame(rows)
+    assert not any(
+        kind == "short_days"
+        for kind, _, _ in kite_data.problems(data, data, "5minute", symbol="RELIANCE")
+    )

@@ -122,3 +122,41 @@ def test_stock_view_rejects_unsafe_symbol(tmp_path):
     view = StockView(tmp_path)
     with pytest.raises(ValueError):
         view.candles("../secret", "5minute", datetime.now(IST))
+
+
+def test_stock_view_loads_once_preserves_order_and_isolates_mutations(tmp_path, monkeypatch):
+    folder = tmp_path / "5minute"
+    write_candles(folder)
+    path = folder / "RELIANCE.parquet"
+    original = pd.read_parquet(path).iloc[::-1]
+    original.to_parquet(path, index=False)
+    reads = []
+    read_parquet = pd.read_parquet
+
+    def counted_read(*args, **kwargs):
+        reads.append(args[0])
+        return read_parquet(*args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_parquet", counted_read)
+    view = StockView(tmp_path)
+    first = view.candles("RELIANCE", "5minute", datetime(2027, 1, 4, 9, 20, tzinfo=IST))
+    expected = original.loc[original["date"] + pd.Timedelta(minutes=5) <= pd.Timestamp("2027-01-04 09:20", tz=IST)]
+    pd.testing.assert_frame_equal(first, expected.reset_index(drop=True).set_axis([1]))
+    first.loc[:, "close"] = -1
+    result = view.candles("RELIANCE", "5minute", datetime(2027, 1, 4, 9, 25, tzinfo=IST))
+    pd.testing.assert_frame_equal(result, original.reset_index(drop=True))
+    assert len(reads) == 1
+
+
+def test_stock_view_isolates_mutable_object_columns(tmp_path):
+    folder = tmp_path / "5minute"
+    write_candles(folder)
+    path = folder / "RELIANCE.parquet"
+    frame = pd.read_parquet(path)
+    frame["tags"] = [["original"], ["other"]]
+    frame.to_parquet(path, index=False)
+    view = StockView(tmp_path)
+    now = datetime(2027, 1, 4, 9, 25, tzinfo=IST)
+    first = view.candles("RELIANCE", "5minute", now)
+    first.at[0, "tags"][0] = "changed"
+    assert view.candles("RELIANCE", "5minute", now).at[0, "tags"][0] == "original"

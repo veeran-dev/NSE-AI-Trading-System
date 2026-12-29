@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import time
+from itertools import groupby
 from typing import Tuple
 
 from trader.brokers.base import Fill, Order, Signal
@@ -52,73 +53,86 @@ class BacktestEngine:
     def run(self, candles):
         fills = []
         decisions = []
-        for candle in candles:
-            candle_fills = []
-            if candle.timestamp.timetz().replace(tzinfo=None) >= INTRADAY_ENTRY_CUTOFF:
-                self._cancel_intraday_entries()
-            if candle.timestamp.timetz().replace(tzinfo=None) >= INTRADAY_SQUARE_OFF:
-                for position in list(self.broker.positions()):
-                    if position.symbol != candle.symbol:
-                        continue
-                    signal = self._position_signals.get(position.position_id)
-                    if signal is not None and signal.horizon == "intraday":
-                        fill = self.broker.square_off(
-                            position.position_id,
-                            candle.open,
-                            candle.timestamp,
-                        )
-                        candle_fills.append(fill)
-            candle_fills.extend(self.broker.process_candle(candle))
-            fills.extend(candle_fills)
-            closed_symbols = set()
-            for fill in candle_fills:
-                if fill.purpose == "entry":
-                    self._protect_entry(fill)
-                else:
-                    closed_symbols.add(fill.symbol)
-                self.on_fill(fill)
-
-            if candle.symbol in closed_symbols:
-                continue
-            if not self.entry_allowed(candle.timestamp):
-                continue
-            if self._has_position_or_entry(candle.symbol):
-                continue
-
-            signal = self.signal_for(candle)
-            if signal is None:
-                continue
-            if not isinstance(signal, Signal):
-                raise TypeError("signal_for must return Signal or None")
-            if signal.symbol != candle.symbol:
-                raise ValueError("signal symbol must match the current candle")
-            if (
-                signal.horizon == "intraday"
-                and candle.timestamp.timetz().replace(tzinfo=None)
-                >= INTRADAY_ENTRY_CUTOFF
-            ):
-                continue
-
-            result = self.check_signal(signal)
-            if not isinstance(result, RiskResult):
-                raise TypeError("check_signal must return a RiskResult")
-            decisions.append((signal, result))
-            self.on_decision(signal, result)
-            if not result.approved:
-                continue
-            quantity = result.quantity
-            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
-                raise ValueError("an approved risk result must include a positive quantity")
-            self.broker.place(self._entry_order(signal, quantity))
+        previous_day = None
+        for day, group in groupby(candles, key=lambda item: item.timestamp.date()):
+            if previous_day is not None and day <= previous_day:
+                raise ValueError("candle trading days must increase")
+            previous_day = day
+            day_candles = list(group)
+            last_by_symbol = {item.symbol: index for index, item in enumerate(day_candles)}
+            for index, candle in enumerate(day_candles):
+                self._process_candle(candle, fills, decisions)
+                if last_by_symbol[candle.symbol] == index:
+                    self._cancel_intraday_entries(candle.symbol)
+                    for position in list(self.broker.positions()):
+                        signal = self._position_signals.get(position.position_id)
+                        if position.symbol == candle.symbol and signal is not None and signal.horizon == "intraday":
+                            fill = self.broker.square_off(position.position_id, candle.close, candle.timestamp)
+                            fills.append(fill)
+                            self.on_fill(fill)
 
         return EngineResult(tuple(fills), tuple(decisions))
 
-    def _cancel_intraday_entries(self):
+    def _process_candle(self, candle, fills, decisions):
+        candle_fills = []
+        if candle.timestamp.timetz().replace(tzinfo=None) >= INTRADAY_ENTRY_CUTOFF:
+            self._cancel_intraday_entries()
+        if candle.timestamp.timetz().replace(tzinfo=None) >= INTRADAY_SQUARE_OFF:
+            for position in list(self.broker.positions()):
+                if position.symbol != candle.symbol:
+                    continue
+                signal = self._position_signals.get(position.position_id)
+                if signal is not None and signal.horizon == "intraday":
+                    candle_fills.append(self.broker.square_off(position.position_id, candle.open, candle.timestamp))
+        candle_fills.extend(self.broker.process_candle(candle))
+        closed_symbols = set()
+        for fill in candle_fills:
+            if fill.purpose == "entry":
+                position_id = self._protect_entry(fill)
+                stop_fill = self.broker.process_entry_stop(position_id, candle)
+                if stop_fill is not None:
+                    closed_symbols.add(stop_fill.symbol)
+            else:
+                closed_symbols.add(fill.symbol)
+                stop_fill = None
+            fills.append(fill)
+            self.on_fill(fill)
+            if stop_fill is not None:
+                fills.append(stop_fill)
+                self.on_fill(stop_fill)
+
+        if candle.symbol in closed_symbols or not self.entry_allowed(candle.timestamp):
+            return
+        if self._has_position_or_entry(candle.symbol):
+            return
+        signal = self.signal_for(candle)
+        if signal is None:
+            return
+        if not isinstance(signal, Signal):
+            raise TypeError("signal_for must return Signal or None")
+        if signal.symbol != candle.symbol:
+            raise ValueError("signal symbol must match the current candle")
+        if signal.horizon == "intraday" and candle.timestamp.timetz().replace(tzinfo=None) >= INTRADAY_ENTRY_CUTOFF:
+            return
+        result = self.check_signal(signal)
+        if not isinstance(result, RiskResult):
+            raise TypeError("check_signal must return a RiskResult")
+        decisions.append((signal, result))
+        self.on_decision(signal, result)
+        if not result.approved:
+            return
+        quantity = result.quantity
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            raise ValueError("an approved risk result must include a positive quantity")
+        self.broker.place(self._entry_order(signal, quantity))
+
+    def _cancel_intraday_entries(self, symbol=None):
         for order in self.broker.orders():
             signal = self._entry_signals.get(order.client_order_id)
             if (
                 order.status == "open"
                 and order.purpose == "entry"
+                and (symbol is None or order.symbol == symbol)
                 and signal is not None
                 and signal.horizon == "intraday"
             ):
@@ -167,6 +181,7 @@ class BacktestEngine:
         )
         self.broker.place(stop_order)
         self.broker.place(target_order)
+        return position.position_id
 
     def _signal_for_entry(self, client_order_id):
         signal = self._entry_signals.get(client_order_id)
