@@ -14,12 +14,15 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Session timing and candle-count behavior follow [decisions.md](./decisions.md), including 72/75 5-minute equity candles, index cutoff, daily availability at 15:40, and 15:00 square-off.
 - Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
 - The Decimal-based risk module is implemented with settings loading and focused pass/block tests.
-- The in-memory simulated broker and sequential backtest loop are implemented with conservative fills; database persistence and journaling are still pending.
+- The in-memory simulated broker and sequential backtest loop are implemented with conservative fills.
 - Entry-candle stops are checked immediately, with no entry-candle target fill. Intraday positions and unfilled entries are closed or cancelled on the symbol's last available candle of the day when necessary.
 - `StockView` caches each existing Parquet file and uses a close-time binary search; returned data is copied. A local 50-call warm INFY 5-minute comparison measured 10.515 ms/call before and 4.082 ms/call after, with equal results.
 - Stock 5-minute data checks cap expected counts at the benchmark count on short sessions.
-- Risk checks can account for explicitly supplied pending-entry exposure; the engine still needs to supply that exposure automatically.
-- Separate intraday/delivery cost schedules and real PostgreSQL persistence remain to be implemented and verified. Do not start Session 5 until these Session 4 requirements are complete.
+- `StockView.candles(..., limit=N)` returns only the latest N closed candles; strategies should always pass it.
+- Session 4 is implemented. `trader/backtest.py` runs a backtest and saves the run, signals, risk checks, orders, fills, positions, journal and daily P&L to PostgreSQL.
+- Unfilled entry orders now count toward risk, position and sector limits automatically (`trader/portfolio.py`).
+- Dated Zerodha intraday and delivery rates are in `config/zerodha_costs.json`.
+- Before Session 5: accept Phase 1 data, and add `config/sectors.csv` (see `trader/sectors.py`).
 - Live feed, paper operations, AI agents, dashboard, and real broker integration are not implemented yet.
 - No code may place real orders until Phase 5 is explicitly approved.
 
@@ -148,9 +151,9 @@ Build the NSE AI trading system from the specification in `README.md` without ch
 - Verify the supplied hand-calculated intraday and delivery charges, capped brokerage, once-per-stock/day DP charges, partial fills, and slippage.
 - Verify all Session 4 records and idempotency against a real PostgreSQL database.
 
-**Simulation-core exit:** A hand-calculated round trip matches to the rupee, with stop-first and gap behavior verified. Session 4 remains open until run/order/fill/position/journal/P&L persistence is connected.
+**Simulation-core exit:** A hand-calculated round trip matches to the rupee, with stop-first and gap behavior verified. Persistence is covered by `tests/test_store.py` against a real PostgreSQL database.
 
-**Pending cost configuration (user supplied, checked 2026-12-29):**
+**Cost configuration, implemented in `config/zerodha_costs.json` (user supplied, checked 2026-12-29):**
 
 | Charge | Intraday | Delivery |
 |---|---|---|

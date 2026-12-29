@@ -66,8 +66,11 @@ class Order:
     limit_price: Decimal
     trigger_price: Optional[Decimal] = None
     position_id: Optional[str] = None
+    product: str = "intraday"
 
     def __post_init__(self):
+        if self.product not in {"intraday", "delivery"}:
+            raise ValueError("order product must be intraday or delivery")
         if not isinstance(self.client_order_id, str) or not re.fullmatch(
             r"[A-Za-z0-9]{1,20}", self.client_order_id
         ):
@@ -162,6 +165,10 @@ class Fill:
     charges: Decimal
     timestamp: datetime
     sequence: int
+    position_id: Optional[str] = None
+    # Correction to the entry order's charges, booked on the exit, when the
+    # position was not held for as long as its product assumed.
+    charge_adjustment: Decimal = ZERO
 
     def __post_init__(self):
         if self.timestamp.tzinfo is None:
@@ -187,8 +194,21 @@ class TradingCosts:
     stamp_duty_pct: Decimal
     sebi_fee_pct: Decimal
     slippage_pct: Decimal
+    # Brokerage is min(brokerage_pct of turnover, brokerage_per_order).
+    # Without a percentage it is the flat amount.
+    brokerage_pct: Optional[Decimal] = None
+    stt_buy_pct: Decimal = ZERO      # stt_pct is the sell side
+    dp_charge: Decimal = ZERO        # per stock per delivery sell day, GST included
 
     def __post_init__(self):
+        if self.brokerage_pct is not None:
+            brokerage_pct = decimal_value(self.brokerage_pct, "brokerage_pct", allow_zero=True)
+            if brokerage_pct > Decimal("100"):
+                raise ValueError("brokerage_pct must not exceed 100")
+            object.__setattr__(self, "brokerage_pct", brokerage_pct)
+        object.__setattr__(
+            self, "dp_charge", decimal_value(self.dp_charge, "dp_charge", allow_zero=True)
+        )
         object.__setattr__(
             self,
             "brokerage_per_order",
@@ -196,6 +216,7 @@ class TradingCosts:
         )
         for name in (
             "stt_pct",
+            "stt_buy_pct",
             "exchange_fee_pct",
             "gst_pct",
             "stamp_duty_pct",
@@ -227,15 +248,19 @@ class TradingCosts:
         turnover = price * quantity
         exchange_fee = turnover * self.exchange_fee_pct / Decimal("100")
         sebi_fee = turnover * self.sebi_fee_pct / Decimal("100")
-        stt = turnover * self.stt_pct / Decimal("100") if side == "sell" else ZERO
+        stt_pct = self.stt_pct if side == "sell" else self.stt_buy_pct
+        stt = turnover * stt_pct / Decimal("100")
+        brokerage = self.brokerage_per_order
+        if self.brokerage_pct is not None:
+            brokerage = min(brokerage, turnover * self.brokerage_pct / Decimal("100"))
         stamp_duty = (
             turnover * self.stamp_duty_pct / Decimal("100")
             if side == "buy"
             else ZERO
         )
-        taxable_fees = self.brokerage_per_order + exchange_fee + sebi_fee
+        taxable_fees = brokerage + exchange_fee + sebi_fee
         gst = taxable_fees * self.gst_pct / Decimal("100")
-        total = self.brokerage_per_order + exchange_fee + sebi_fee + stt + stamp_duty + gst
+        total = brokerage + exchange_fee + sebi_fee + stt + stamp_duty + gst
         return total.quantize(CENT, rounding=ROUND_HALF_UP)
 
     def round_trip_cost(self, quantity, entry, target, position_side):
@@ -248,6 +273,17 @@ class TradingCosts:
         return self.charges(quantity, entry_fill, entry_side) + self.charges(
             quantity, exit_fill, exit_side
         )
+
+    def estimated_cost(self, quantity, entry, target, position_side):
+        """Round-trip charges plus slippage in rupees, for the pre-trade check."""
+        slippage = (
+            (decimal_value(entry, "entry") + decimal_value(target, "target"))
+            * quantity
+            * self.slippage_pct
+            / Decimal("100")
+        )
+        charges = self.round_trip_cost(quantity, entry, target, position_side)
+        return (charges + self.dp_charge + slippage).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 class Broker(Protocol):
@@ -281,6 +317,9 @@ class Signal:
     entry_price: Decimal
     stop_price: Decimal
     target_price: Decimal
+    size_factor: Decimal = Decimal("1")
+    nifty_regime: str = "unknown"
+    stock_regime: str = "unknown"
 
     def __post_init__(self):
         symbol = self.symbol.strip().upper()
@@ -293,6 +332,12 @@ class Signal:
             raise ValueError("signal side must be long or short")
         if horizon not in {"intraday", "swing", "long_term"}:
             raise ValueError("unsupported signal horizon")
+        if side == "short" and horizon != "intraday":
+            raise ValueError("cash-market shorts cannot be held overnight")
+        size_factor = decimal_value(self.size_factor, "size_factor")
+        if size_factor > 1:
+            raise ValueError("size_factor must not exceed one")
+        object.__setattr__(self, "size_factor", size_factor)
         entry = decimal_value(self.entry_price, "entry_price")
         stop = decimal_value(self.stop_price, "stop_price")
         target = decimal_value(self.target_price, "target_price")

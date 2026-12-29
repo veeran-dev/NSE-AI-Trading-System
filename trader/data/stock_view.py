@@ -2,7 +2,7 @@ from datetime import datetime
 from copy import deepcopy
 from pathlib import Path
 import re
-from typing import Union
+from typing import Optional, Union
 
 import pandas as pd
 import numpy as np
@@ -33,7 +33,11 @@ class StockView:
         symbol: str,
         interval: str,
         now: datetime,
+        limit: Optional[int] = None,
     ) -> pd.DataFrame:
+        """Closed candles as of now. With limit, only the latest ones (much faster)."""
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+            raise ValueError("limit must be a positive integer")
         if not SYMBOL_PATTERN.fullmatch(symbol):
             raise ValueError("symbol must be a safe uppercase instrument symbol")
         if interval not in INTERVAL_MINUTES and interval != "day":
@@ -72,7 +76,8 @@ class StockView:
             cutoff = cutoff.tz_localize(IST)
         cutoff = cutoff.tz_convert("UTC")
         count = times.searchsorted(cutoff, side="right")
-        result = frame.iloc[np.sort(positions[:count])].copy()
+        first = 0 if limit is None else max(0, count - limit)
+        result = frame.iloc[np.sort(positions[first:count])].copy()
         for column in result.select_dtypes(include=["object"]).columns:
             result[column] = result[column].map(deepcopy)
         return result

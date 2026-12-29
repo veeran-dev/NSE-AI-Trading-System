@@ -160,3 +160,16 @@ def test_stock_view_isolates_mutable_object_columns(tmp_path):
     first = view.candles("RELIANCE", "5minute", now)
     first.at[0, "tags"][0] = "changed"
     assert view.candles("RELIANCE", "5minute", now).at[0, "tags"][0] == "original"
+
+
+def test_stock_view_limit_returns_only_the_latest_closed_candles(tmp_path):
+    folder = tmp_path / "5minute"
+    folder.mkdir()
+    dates = pd.date_range("2026-12-28 09:15", periods=10, freq="5min", tz="Asia/Kolkata")
+    pd.DataFrame({"date": dates, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0,
+                  "volume": range(10)}).to_parquet(folder / "INFY.parquet")
+    view = StockView(tmp_path)
+    now = dates[6].to_pydatetime()
+    everything = view.candles("INFY", "5minute", now)
+    pd.testing.assert_frame_equal(view.candles("INFY", "5minute", now, limit=3), everything.tail(3))
+    pd.testing.assert_frame_equal(view.candles("INFY", "5minute", now, limit=99), everything)

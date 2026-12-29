@@ -16,7 +16,30 @@ Session 1 does not place broker orders or load a Kite session.
 
 The regime mapper defaults falling/falling markets to no trade. Intraday shorts
 remain disabled until a separate short-selling policy is approved.
-The simulated broker requires an explicit cost schedule; populate it only with
-verified current rates before using results for decisions.
-Broker and engine state are currently in memory; PostgreSQL persistence and
-journaling remain to be integrated before paper trading.
+## Session 4: accounting and storage
+
+- `costs.py` loads the dated intraday and delivery rates from `config/zerodha_costs.json`.
+  An entry is charged by its order's product. If the position is then held for a
+  different time, the exit fill carries the correction in `charge_adjustment`.
+- `portfolio.py` tracks capital, daily loss, open and pending risk, and trade results.
+  `RiskGate` passes every signal through `check_risk`. Risk is sized on the capital at
+  the start of the day.
+- `store.py` writes one run to PostgreSQL. In paper mode an order is committed before
+  the broker sees it; in a backtest each trading day is one transaction.
+- `backtest.py` connects these parts for one backtest.
+- `sectors.py` loads each stock's sector from `config/sectors.csv`.
+
+In `daily_pnl`, `realised` is before charges, `costs` holds every charge booked that
+day, and `closing_capital` = starting capital + all realised - all costs + unrealised.
+
+All unfilled entry orders expire at the end of the day, as Kite day orders do.
+
+Database tests need a server and are skipped without one:
+
+```
+docker compose up -d db
+TEST_DATABASE_URL=postgresql+psycopg://trader:YOUR_PASSWORD@localhost:5432/postgres pytest
+```
+
+Not implemented yet: selling half at 1R, trailing stops, and time-based swing exits.
+Every trade currently ends at its stop, its target or the square-off.

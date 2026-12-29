@@ -1,0 +1,27 @@
+{
+  "source": "https://zerodha.com/charges/",
+  "checked_on": "2026-12-29",
+  "slippage_pct": "0.05",
+  "intraday": {
+    "brokerage_per_order": "20",
+    "brokerage_pct": "0.03",
+    "stt_buy_pct": "0",
+    "stt_pct": "0.025",
+    "exchange_fee_pct": "0.00307",
+    "sebi_fee_pct": "0.0001",
+    "stamp_duty_pct": "0.003",
+    "gst_pct": "18",
+    "dp_charge": "0"
+  },
+  "delivery": {
+    "brokerage_per_order": "0",
+    "brokerage_pct": "0",
+    "stt_buy_pct": "0.1",
+    "stt_pct": "0.1",
+    "exchange_fee_pct": "0.00307",
+    "sebi_fee_pct": "0.0001",
+    "stamp_duty_pct": "0.015",
+    "gst_pct": "18",
+    "dp_charge": "15.34"
+  }
+}
