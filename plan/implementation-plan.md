@@ -2,15 +2,16 @@
 
 ## Purpose
 
-Build the NSE AI trading system from the specification in `README.md` without changing that file. The sequence below follows the repository roadmap, build order, and test-first sessions.
+Build the NSE AI trading system from the specification in `README.md` without changing that file. The sequence below follows the repository roadmap, build order, and test-first sessions. Implementation decisions that override the README are recorded in [decisions.md](./decisions.md).
 
 ## Current state
 
 - Phase 1 is in progress.
-- `kite_data.py` is available and has offline regression tests for date cutoffs, resume/update behavior, corporate-action re-downloads, and data-quality checks.
-- Live Kite login and downloading are still pending; no session file or both required API environment variables are available in this workspace.
+- `kite_data.py` is committed with offline regression tests for date cutoffs, resume/update behavior, corporate-action re-downloads, and data-quality checks.
+- Historical Parquet data is present (440 files). The current check reports short sessions, OHLC anomalies, large gaps, and one instrument with missing days; Phase 1 is not accepted until these are reviewed and explained.
 - Session 1 foundation is implemented: configuration, Asia/Kolkata clock, Parquet `StockView`, Docker setup, and the initial Alembic schema.
 - `StockView` now filters by candle close time, so strategies cannot see unfinished intraday or daily candles.
+- Session timing and candle-count behavior follow [decisions.md](./decisions.md), including 72/75 5-minute equity candles, index cutoff, daily availability at 15:40, and 15:00 square-off.
 - Session 2 indicators and regime mapping are implemented and unit-tested; comparison against an independent charting source remains pending validated historical data.
 - The Decimal-based risk module is implemented with settings loading and focused pass/block tests.
 - The in-memory simulated broker and sequential backtest loop are implemented with conservative fills; database persistence and journaling are still pending.

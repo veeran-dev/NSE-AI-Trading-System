@@ -76,16 +76,46 @@ def test_stock_view_exposes_daily_candle_only_after_market_close(tmp_path):
     before_close = view.candles(
         "RELIANCE",
         "day",
-        datetime(2027, 1, 4, 15, 29, tzinfo=IST),
+        datetime(2027, 1, 4, 15, 39, tzinfo=IST),
     )
     at_close = view.candles(
         "RELIANCE",
         "day",
-        datetime(2027, 1, 4, 15, 30, tzinfo=IST),
+        datetime(2027, 1, 4, 15, 40, tzinfo=IST),
     )
 
     assert before_close.empty
     assert len(at_close) == 1
+
+
+def test_stock_view_ignores_index_candles_starting_at_1515(tmp_path):
+    folder = tmp_path / "5minute"
+    folder.mkdir()
+    data = []
+    for minute in (10, 15, 20):
+        data.append(
+            {
+                "date": pd.Timestamp(
+                    f"2027-01-04 15:{minute:02d}:00",
+                    tz=IST,
+                ),
+                "open": 100,
+                "high": 101,
+                "low": 99,
+                "close": 100,
+                "volume": 1000,
+            }
+        )
+    pd.DataFrame(data).to_parquet(folder / "NIFTY 50.parquet", index=False)
+    view = StockView(tmp_path)
+
+    candles = view.candles(
+        "NIFTY 50",
+        "5minute",
+        datetime(2027, 1, 4, 15, 30, tzinfo=IST),
+    )
+
+    assert list(candles["date"].dt.strftime("%H:%M")) == ["15:10"]
 
 
 def test_stock_view_rejects_unsafe_symbol(tmp_path):

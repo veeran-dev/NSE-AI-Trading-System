@@ -8,7 +8,8 @@ import pandas as pd
 from trader.clock import IST
 
 
-SYMBOL_PATTERN = re.compile(r"^[A-Z][A-Z0-9&._-]{0,19}$")
+SYMBOL_PATTERN = re.compile(r"^[A-Z][A-Z0-9&._ -]{0,19}$")
+INDEX_SYMBOLS = {"NIFTY 50", "INDIA VIX"}
 INTERVAL_MINUTES = {
     "minute": 1,
     "3minute": 3,
@@ -52,7 +53,11 @@ class StockView:
         cutoff = cutoff.tz_convert("UTC")
         if interval == "day":
             local_dates = dates.dt.tz_convert(IST).dt.normalize()
-            closed_at = local_dates + pd.Timedelta(hours=15, minutes=30)
+            closed_at = local_dates + pd.Timedelta(hours=15, minutes=40)
         else:
             closed_at = dates + pd.Timedelta(minutes=INTERVAL_MINUTES[interval])
-        return frame.loc[closed_at <= cutoff].copy()
+        visible = closed_at <= cutoff
+        if interval != "day" and symbol in INDEX_SYMBOLS:
+            local_starts = dates.dt.tz_convert(IST)
+            visible &= local_starts.dt.time < pd.Timestamp("15:15").time()
+        return frame.loc[visible].copy()

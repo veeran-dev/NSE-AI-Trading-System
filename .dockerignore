@@ -1,0 +1,5 @@
+.env
+kite_session.json
+.git
+/data
+.venv

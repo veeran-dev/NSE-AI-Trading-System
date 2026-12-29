@@ -156,3 +156,60 @@ def test_engine_rejects_non_riskresult_checker_return():
 
     with pytest.raises(TypeError, match="RiskResult"):
         engine.run([candle(0, 100, 101, 99, 100)])
+
+
+def test_engine_cancels_intraday_entry_orders_at_1430():
+    broker = make_broker()
+    engine = BacktestEngine(
+        broker,
+        signal_for=lambda item: SIGNAL if item.timestamp == START + timedelta(minutes=310) else None,
+        check_signal=lambda _signal: approved(),
+    )
+    candles = [candle(offset, 101, 102, 100, 101) for offset in range(64)]
+
+    engine.run(candles)
+
+    assert len(broker.orders()) == 1
+    assert broker.orders()[0].purpose == "entry"
+    assert broker.orders()[0].status == "cancelled"
+    assert broker.positions() == []
+
+
+def test_engine_does_not_submit_intraday_entries_at_or_after_1430():
+    broker = make_broker()
+    engine = BacktestEngine(
+        broker,
+        signal_for=lambda item: SIGNAL if item.timestamp >= START + timedelta(minutes=315) else None,
+        check_signal=lambda _signal: approved(),
+    )
+
+    engine.run([candle(63, 100, 101, 99, 100), candle(69, 100, 101, 99, 100)])
+
+    assert broker.orders() == []
+
+
+def test_engine_squares_off_intraday_at_1500_open_in_backtest_mode():
+    broker = make_broker()
+    engine = BacktestEngine(
+        broker,
+        signal_for=lambda item: SIGNAL if item.timestamp == START + timedelta(minutes=305) else None,
+        check_signal=lambda _signal: approved(),
+    )
+    candles = [
+        candle(offset, 100, 101, 99, 100)
+        for offset in range(70)
+    ]
+    candles[-1] = candle(69, 100, 120, 90, 110)
+
+    result = engine.run(candles)
+
+    assert [fill.purpose for fill in result.fills] == ["entry", "exit"]
+    assert result.fills[-1].timestamp == START + timedelta(minutes=345)
+    assert result.fills[-1].price == D("100")
+    assert broker.positions() == []
+    assert {item.purpose: item.status for item in broker.orders()} == {
+        "entry": "filled",
+        "stop": "cancelled",
+        "target": "cancelled",
+        "exit": "filled",
+    }

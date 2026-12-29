@@ -160,7 +160,13 @@ class Fill:
     quantity: int
     price: Decimal
     charges: Decimal
+    timestamp: datetime
     sequence: int
+
+    def __post_init__(self):
+        if self.timestamp.tzinfo is None:
+            raise ValueError("fill timestamp must be timezone-aware")
+        object.__setattr__(self, "timestamp", self.timestamp.astimezone(IST))
 
 
 @dataclass(frozen=True)

@@ -141,6 +141,7 @@ class SimulatedBroker:
                 quantity=item.quantity,
                 price=fill_price,
                 charges=charges,
+                timestamp=candle.timestamp,
                 sequence=self._sequence,
             )
             self._orders[item.client_order_id] = replace(item, status="filled")
@@ -151,6 +152,49 @@ class SimulatedBroker:
             self._fills.append(fill)
             new_fills.append(fill)
         return new_fills
+
+    def square_off(self, position_id, price, timestamp):
+        """Close a position at a known market price and cancel its other exits."""
+        position = self._position_by_id(position_id)
+        if timestamp.tzinfo is None:
+            raise ValueError("square-off timestamp must be timezone-aware")
+        price = decimal_value(price, "price")
+        side = "sell" if position.side == "long" else "buy"
+        client_order_id = "SIMSO{:08d}".format(self._next_order_number)
+        order = Order(
+            client_order_id=client_order_id,
+            symbol=position.symbol,
+            purpose="exit",
+            side=side,
+            order_type="limit",
+            quantity=position.quantity,
+            limit_price=price,
+            position_id=position.position_id,
+        )
+        broker_order_id = "SIM{:08d}".format(self._next_order_number)
+        self._next_order_number += 1
+        fill_price = self.costs.adjust_price(price, side)
+        fill = Fill(
+            order_id=broker_order_id,
+            client_order_id=client_order_id,
+            symbol=position.symbol,
+            purpose="exit",
+            side=side,
+            quantity=position.quantity,
+            price=fill_price,
+            charges=self.costs.charges(position.quantity, fill_price, side),
+            timestamp=timestamp,
+            sequence=self._sequence + 1,
+        )
+        self._orders[client_order_id] = BrokerOrder(
+            order=order,
+            broker_order_id=broker_order_id,
+            status="filled",
+        )
+        self._submitted_sequence[client_order_id] = self._sequence + 1
+        self._close_position(order, fill)
+        self._fills.append(fill)
+        return fill
 
     def _by_broker_id(self, broker_order_id):
         for item in self._orders.values():
